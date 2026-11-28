@@ -38,14 +38,41 @@ WPP_REPLY = 0x80330E8
 REPLY_LEN_OFFSET = 0xC0
 REPLY_BUF_SIZE = 0xC4
 
-# WPP dispatcher is a cmp-chain (command in r5; ctx r4, payload r6, length r7).
-# Unmatched authenticated commands funnel through DISPATCH_HOOK_VA
+# WPP dispatcher is a cmp-chain (command in r5; its working ctx r4, payload r6,
+# length r7). Unmatched authenticated commands funnel through DISPATCH_HOOK_VA
 # (`mov r3,r7; mov r2,r6`), which 0x170 reaches. We overwrite those 4 bytes with a
 # branch to an injected trampoline that diverts 0x170 to owner_wpp_170 and, for
 # every other command, re-runs the two moves and resumes.
 DISPATCH_HOOK_VA = 0x80338E4         # overwrite 4 bytes here (mov r3,r7; mov r2,r6)
-DISPATCH_RESUME_OWNER_VA = 0x80338F0  # after the generic bl: r0==0 => parsed-ok epilogue
 DISPATCH_RESUME_OTHER_VA = 0x80338E8  # mov r1,r5; mov r0,r4; bl <generic>
+# After owner_wpp_170 has self-replied we rejoin the dispatcher's clean success
+# epilogue (`bl <reply-state cleanup>; movs r0,#0; add sp,#0x58; pop {..,pc}`),
+# NOT the generic parsed-ok path at 0x80338F0 (which would re-run the generic
+# formatter setup we intentionally skip).
+DISPATCH_RESUME_REPLIED_VA = 0x8033A98
+
+# URL-scheme hook inside the stock URL builder (function at 0x8036D94). Straight-line
+# code at 0x8036DE8..0x8036DEE:
+#     ldr  r3, [sp, #0x1a0]     ; scheme flag argument (every stock caller passes 1)
+#     str.w sb, [sp]            ; <- SCHEME_HOOK_VA, replaced by a BL (4 bytes)
+#     cmp  r3, #1               ; 1 => "https://%s/%s", else "http://%s/%s"
+# No branch targets the replaced bytes (scanned). r0-r3, ip and lr are dead there.
+SCHEME_HOOK_VA = 0x8036DEA
+SCHEME_HOOK_ORIGINAL = bytes.fromhex("cdf80090")  # str.w sb, [sp]
+
+# The reply/transmit context that WPP_REPLY needs (its +0x300 transmit handle,
+# +0x354 reply state, +0x360 response buffer) is the session base pointer. The
+# dispatcher is entered with r4 = base + 0x358 (see the call site at 0x8033E8E:
+# `add r0, r5, #0x358; bl dispatcher`), and the stock deferred reply builders are
+# instead invoked with r0 = base (0x8033ECA). So owner_wpp_170 must receive
+# base = r4 - DISPATCH_CTX_DELTA, not r4 itself; handing r4 straight to WPP_REPLY
+# reads [base+0x658] as the transmit handle and the reply is silently dropped.
+DISPATCH_CTX_DELTA = 0x358
+# Stock "no deferred reply" sentinel: the dispatcher's caller skips the
+# [base+0x4e8] reply-builder callback when ctx word [0] == -1 (0x8033EB2:
+# `ldr r3,[base+0x358]; adds r3,#1; beq done`). We set it after self-replying so
+# the caller does not also fire a stale formatter.
+DISPATCH_NO_DEFERRED_REPLY = 0xFFFFFFFF
 
 # WBS05S container record field offsets (little-endian u32). See inspect_wbs05s.
 OFF_APP_SIZE = 0x0C
