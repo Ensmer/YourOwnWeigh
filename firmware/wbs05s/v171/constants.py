@@ -94,17 +94,37 @@ OFF_WIFI_START = 0x40
 OFF_BT_START = 0x54
 OFF_HEADER_CRC = 0x64
 
-# TLS compatibility patches (container offsets -> replacement hex). They skip the
-# CertificateVerify check and raise the record limits. They do NOT make HTTPS work:
-# the root-CA certificate callback is unpatched and the ClientHello still offers
-# Ed25519 only, so the scale syncs over plain HTTP. See README.md.
-TLS_PATCHES = {
-    0x39560: "00bf00bf",    # accept common signature schemes
-    0x3957D: "e0",          # skip the Ed25519-only verify path
-    0x395A5: "2500bf00bf",  # clear the verification error
-    0x39778: "8051",        # encrypted-record limit r1: 800 -> 4096
-    0x397F4: "8053",        # encrypted-record limit r3: 800 -> 4096
+# Owner HTTPS, ported from WBS13 v1311 (see README.md). Runtime address ->
+# (stock bytes, replacement). These apply to every TLS connection.
+TLS_STATIC_PATCHES = {
+    # cmp r3,#1 ; bne.w -> bhi.w: accept a declined (0) or accepted (1)
+    # max_fragment_length response.
+    0x803D0F4: ("7ff417ae", "3ff617ae"),
+    # moveq.w r1/r3,#0x320 -> #0x1000: encrypted-record limit. The unencrypted
+    # 512-byte limit in the same IT blocks is unchanged.
+    0x803D70E: ("4ff44871", "4ff48051"),
+    0x803D78A: ("4ff44873", "4ff48053"),
+    # movw sb,#0x216 -> #0x1005: HTTP record reader limit, header included.
+    # Only safe together with the staging hook below.
+    0x804BB88: ("40f21629", "41f20509"),
 }
+
+# Call sites replaced by a BL into the extension: (address, stock bytes).
+HOOK_CLIENT_INIT = (0x804B71E, "09f0bbf9")   # bl <factory client identity>
+HOOK_HTTP_READ = (0x8024136, "28683630")     # ldr r0,[r5]; adds r0,#0x36
+HOOK_CV_SCHEME = (0x803D4F8, "7ff415ac")     # bne.w: CertificateVerify != Ed25519
+HTTP_READ_ERROR_VA = 0x802413E    # stock classification of a negative count
+HTTP_READ_PARSED_VA = 0x802419A   # stock continuation after the parser call
+CV_SCHEME_ERROR_VA = 0x803CD26    # stock illegal_parameter exit
+
+# The stock ClientHello writer offers only ed25519 (0x0807). Its 22 bytes are
+# replaced with a call that appends SIGNATURE_SCHEMES instead.
+WRITER_VA = 0x803BB02
+WRITER_EXPECTED = "4ff4e16302220aa92046d4f80890adf828301ff0e7fb"
+WRITER_APPEND_VA = 0x805B2E6
+SIGNATURE_SCHEMES = bytes.fromhex(
+    "0403 0503 0603 0804 0805 0806 0809 080a 080b 0401 0501 0601 0807"
+)
 
 
 def app_offset(va):
