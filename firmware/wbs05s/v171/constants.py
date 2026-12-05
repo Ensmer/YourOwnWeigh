@@ -107,6 +107,14 @@ TLS_STATIC_PATCHES = {
     # movw sb,#0x216 -> #0x1005: HTTP record reader limit, header included.
     # Only safe together with the staging hook below.
     0x804BB88: ("40f21629", "41f20509"),
+    # Disable the server-triggered Wi-Fi firmware download/flash entirely, as on
+    # WBS04/WBS05/WBS06 (unconditional there and here; not gated on an owner
+    # record, unlike WBS13). It has exactly one caller (checked by scanning every
+    # BL target and every literal pool for this address) and no other reference,
+    # so both patches are reachable only together. Bluetooth OTA is unrelated
+    # code and unaffected. See README.md.
+    0x802D658: ("fff7b4fc", "00bf00bf"),  # bl <Wi-Fi firmware flasher> -> nop; nop
+    0x802CFC4: ("7fb5", "7047"),          # push {..,lr} -> bx lr (immediate return)
 }
 
 # Call sites replaced by a BL into the extension: (address, stock bytes).
