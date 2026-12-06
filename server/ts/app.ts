@@ -17,7 +17,7 @@ import {
   settingsWorkspace,
   syncPage,
 } from "./integrated_ui.ts";
-import { scaleModel } from "./models.ts";
+import { isBodyPlus, scaleModel } from "./models.ts";
 import { handleScaleRequest, zoneTriplet, roster, screenIds } from "./scale_api.ts";
 import {
   dashboardPage,
@@ -1276,8 +1276,7 @@ async function enrollDevice(
       zone,
       // Body+ defaults observed in its stock v1651 vendor session: ordinary
       // features, Celsius and kilograms. No prior owner's roster is imported.
-      // WBS05S is the same Body+ product (newer bootloader/container).
-      ...(record.model === "WBS05" || record.model === "WBS05S" ? [3, 11, 1] : [0, 0, 0]),
+      ...(isBodyPlus(record.model) ? [3, 11, 1] : [0, 0, 0]),
     );
   const saved = (await one(
     db,
